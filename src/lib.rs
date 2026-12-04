@@ -62,6 +62,8 @@ mod paging;
 pub mod render;
 #[cfg(feature = "mcp")]
 pub mod server;
+#[cfg(feature = "mcp")]
+pub mod skill;
 
 pub use client::JiraClient;
 pub use config::{Access, Config};
