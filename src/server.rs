@@ -6,10 +6,16 @@
 
 use crate::client::JiraClient;
 use crate::ops::{self, IssueFields};
+use rmcp::ErrorData as McpError;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{ServerCapabilities, ServerConfig};
-use rmcp::{ServerHandler, schemars, tool, tool_handler, tool_router};
+use rmcp::model::{
+    GetSkillRequestParams, GetSkillResult, ListResourcesResult, ListSkillsResult,
+    PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities,
+    ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::{RoleServer, ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -291,14 +297,21 @@ fn tool_names(router: &ToolRouter<JiraMcp>) -> BTreeSet<String> {
 pub struct JiraMcp {
     jira: Arc<JiraClient>,
     tool_router: ToolRouter<Self>,
+    skill: Arc<crate::skill::SkillBundle>,
 }
 
 #[tool_router]
 impl JiraMcp {
     pub fn new(jira: Arc<JiraClient>) -> Self {
+        let tool_router = Self::tool_router();
+        let skill = Arc::new(crate::skill::SkillBundle::render(
+            jira.config(),
+            &tool_names(&tool_router),
+        ));
         Self {
             jira,
-            tool_router: Self::tool_router(),
+            tool_router,
+            skill,
         }
     }
 
@@ -309,6 +322,10 @@ impl JiraMcp {
                 self.tool_router.remove_route(&name);
             }
         }
+        self.skill = Arc::new(crate::skill::SkillBundle::render(
+            self.jira.config(),
+            &tool_names(&self.tool_router),
+        ));
         self
     }
 
@@ -550,9 +567,48 @@ impl ServerHandler for JiraMcp {
     /// (Claude Code) connects, sees no tools capability, and never calls `tools/list` — the server
     /// looks connected but exposes nothing.
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_resources()
+                .enable_skills()
+                .build(),
+        )
+        .with_instructions(
             "JIRA Cloud. Read tools return compact text; pass format=\"json\" for raw payloads.",
         )
+    }
+
+    async fn list_skills(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _ctx: RequestContext<RoleServer>,
+    ) -> Result<ListSkillsResult, McpError> {
+        Ok(self.skill.list_skills())
+    }
+
+    async fn get_skill(
+        &self,
+        request: GetSkillRequestParams,
+        _ctx: RequestContext<RoleServer>,
+    ) -> Result<GetSkillResult, McpError> {
+        self.skill.get_skill(&request)
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _ctx: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, McpError> {
+        Ok(self.skill.list_resources())
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _ctx: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, McpError> {
+        self.skill.read_resource(&request)
     }
 }
 
